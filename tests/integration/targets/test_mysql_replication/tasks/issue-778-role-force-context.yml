@@ -35,6 +35,25 @@
         name: '{{ role_name_778 }}'
         sql_log_bin: false
 
+    - name: Create the same role on the primary with force_context in check mode
+      mysql_role:
+        <<: *mysql_params
+        name: '{{ role_name_778 }}'
+        force_context: true
+      check_mode: true
+      register: result
+
+    - name: Check the role was not created on the primary in check mode
+      mysql_query:
+        <<: *mysql_params
+        query: "SELECT user FROM mysql.user WHERE user = '{{ role_name_778 }}'"
+      register: check_role
+
+    - assert:
+        that:
+          - result is changed
+          - check_role.rowcount[0] == 0
+
     - name: Create the same role on the primary with force_context
       mysql_role:
         <<: *mysql_params
@@ -45,6 +64,17 @@
     - assert:
         that:
           - result is changed
+
+    - name: Create the same role on the primary with force_context again
+      mysql_role:
+        <<: *mysql_params
+        name: '{{ role_name_778 }}'
+        force_context: true
+      register: result
+
+    - assert:
+        that:
+          - result is not changed
 
     - name: Create a marker database on the primary
       mysql_query:
@@ -72,6 +102,23 @@
         state: absent
         force_context: true
 
+    - name: Create a second marker database on the primary
+      mysql_query:
+        <<: *mysql_params
+        query: 'CREATE DATABASE {{ marker_db_778_drop }}'
+
+    # Same ordering guarantee as above: once this marker is on the replica,
+    # the DROP ROLE before it was either skipped or applied.
+    - name: Wait for the second marker database on the replica
+      mysql_query:
+        <<: *mysql_params
+        login_port: '{{ mysql_replica1_port }}'
+        query: "SHOW DATABASES LIKE '{{ marker_db_778_drop }}'"
+      register: result
+      until: result.rowcount[0] == 1
+      retries: 10
+      delay: 1
+
     - name: Check the replica still has its own role
       mysql_query:
         <<: *mysql_params
@@ -91,16 +138,18 @@
         state: absent
         sql_log_bin: false
 
-    - name: Drop the marker database on the primary
+    - name: Drop the marker databases on the primary
       mysql_query:
         <<: *mysql_params
-        query: 'DROP DATABASE {{ marker_db_778 }}'
+        query:
+          - 'DROP DATABASE {{ marker_db_778 }}'
+          - 'DROP DATABASE {{ marker_db_778_drop }}'
 
-    - name: Wait for the marker database to be gone on the replica
+    - name: Wait for the marker databases to be gone on the replica
       mysql_query:
         <<: *mysql_params
         login_port: '{{ mysql_replica1_port }}'
-        query: "SHOW DATABASES LIKE '{{ marker_db_778 }}'"
+        query: "SHOW DATABASES LIKE '{{ marker_db_778 }}%'"
       register: result
       until: result.rowcount[0] == 0
       retries: 10
